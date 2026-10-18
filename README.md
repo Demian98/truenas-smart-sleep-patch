@@ -1,101 +1,77 @@
 # TrueNAS SMART Sleep Patch
 
-**Schlafende HDDs bei TrueNAS' regelmäßigen SMART-Abfragen überspringen.**
+![Codebasis: TrueNAS 25.10.7](https://img.shields.io/badge/Codebasis-TrueNAS_25.10.7-0095D5)
+![Python 3](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)
 
-TrueNAS 25.10 fragt SMART-Werte regelmäßig ab und kann dadurch HDDs aus dem
-Standby wecken. Dieser kleine Host-Helfer ergänzt den Aufruf um `-n standby`:
-Laufende Platten werden weiterhin abgefragt, schlafende übersprungen.
+**Schlafende HDDs sollen schlafen bleiben.**
 
-## Funktionsumfang
+TrueNAS kann Festplatten durch regelmäßige SMART-Abfragen aufwecken. Dieser
+kleine Patch ergänzt `smartctl` um `-n standby`: Laufende Platten werden abgefragt,
+schlafende übersprungen.
 
-- Eine gezielte Änderung am SMART-Aufruf; Prüfintervall, geplante SMART-Selbsttests,
-  Temperaturabfragen und Verschlüsselungsaufgaben bleiben unverändert.
-- Aktuelle Systemdatei in den RAM kopieren, patchen und per Bind-Mount einblenden.
-  Die Originaldatei im geschützten System bleibt unverändert.
-- Erwartete Code-Stelle und Python-Syntax prüfen; bei Abweichungen abbrechen.
-- Wiederholtes Anwenden erkennen, fremde Mounts schützen und die Anpassung mit
-  einem Befehl zurücknehmen. Bei einem Fehler nach dem Mount wird die Rücknahme
-  automatisch versucht; auch deren Fehler werden gemeldet.
+- **Gezielt:** Ergänzt nur die Standby-Option im SMART-Aufruf.
+- **Temporär:** Verwendet eine RAM-Kopie; die Originaldatei bleibt erhalten.
+- **Reversibel:** Mit einem Befehl entfernen, ohne das NAS neu zu starten.
 
-Die Wirkung ist auf diesen SMART-Aufruf begrenzt. Andere Ursachen für HDD-Starts
-bleiben möglich. Es handelt sich um einen **inoffiziellen TrueNAS-Patch**.
+## Auf dem NAS verwenden
 
-## Voraussetzungen
+### 1. Datei bereitstellen
 
-TrueNAS SCALE mit vorhandenem Python 3 und den Systemwerkzeugen `findmnt`,
-`mount`, `umount` und `systemctl`. Keine zusätzlichen Python-Pakete, kein Docker
-und kein Entwicklermodus erforderlich.
+Lade [truenas-smart-sleep-patch.py](truenas-smart-sleep-patch.py) herunter und lege
+sie auf einer **SSD im NAS** ab. Nur diese Datei wird benötigt; Python 3 und die
+verwendeten Systemwerkzeuge sind auf TrueNAS vorhanden.
 
-Das Projekt auf einer **SSD** ablegen und über **SSH** auf dem fertig gestarteten
-TrueNAS-Host aufrufen. Die Befehle benötigen Root-Rechte. Das Arbeitsverzeichnis
-`/run/truenas-smart-standby` muss auf `tmpfs` liegen; der Helfer prüft das selbst.
+Verbinde dich per **SSH** mit dem fertig gestarteten NAS und wechsle in den
+Ablageordner. Beispiel – den Pfad an deinen SSD-Pool anpassen:
 
-## Nutzung
+```bash
+cd /mnt/ssd/scripts
+```
 
-Alle Befehle im Projektverzeichnis ausführen. Zuerst die vorhandene TrueNAS-Datei
-auf die erwartete Aufrufstelle und gültige Python-Syntax prüfen:
+### 2. Prüfen und aktivieren
 
 ```bash
 sudo python3 truenas-smart-sleep-patch.py check
 ```
 
-Wenn diese Prüfung erfolgreich ist, die RAM-Kopie aktivieren:
+Wenn die Prüfung erfolgreich ist, den Patch aktivieren und den Mount prüfen:
 
 ```bash
 sudo python3 truenas-smart-sleep-patch.py apply
-```
-
-`apply` kopiert die aktuelle `disk_class.py`, ergänzt den Parameter, setzt den
-Bind-Mount und startet `middlewared.service` neu. Die TrueNAS-Weboberfläche/API
-ist dabei kurz unterbrochen. Entsperrte Datasets und laufende Docker-Anwendungen
-bleiben im normalen Betrieb verfügbar; laufende Verwaltungsaufträge können
-unterbrochen werden. Daher währenddessen keine App-Updates oder Änderungen an
-Pools und Datasets durchführen.
-
-Den Mount anschließend prüfen und die Wirkung auf HDD-Starts in der vorhandenen
-Überwachung beobachten:
-
-```bash
 sudo python3 truenas-smart-sleep-patch.py status
 ```
 
-`status` bestätigt den Mount, nicht den bereits geladenen Code der Middleware.
-Ein erneutes `apply` bei vorhandenem eigenen Mount löst keinen weiteren Neustart
-aus. Bei Fehlern Meldung beachten; der Helfer beendet sich mit Rückgabecode 1.
+`check` prüft die erwartete Code-Stelle und Syntax. `status` bestätigt den Mount.
+Bei einer Fehlermeldung abbrechen und deren Ursache prüfen.
 
-### Rückgängig machen
+> [!NOTE]
+> `apply` und `remove` starten die TrueNAS-Middleware neu. Die Weboberfläche/API
+> ist kurz unterbrochen; Docker-Apps und entsperrte Datasets bleiben normalerweise
+> verfügbar. Währenddessen keine App-Updates oder Speicheränderungen durchführen.
+
+### 3. Bei Bedarf entfernen
 
 ```bash
 sudo python3 truenas-smart-sleep-patch.py remove
 ```
 
-Der Mount wird entfernt und die Middleware mit der Originaldatei neu gestartet.
-Auch nach einem **NAS-Neustart** ist die Anpassung verschwunden, solange keine
-Boot-Einbindung eingerichtet wurde. Eine solche Automatik ist derzeit nicht
-enthalten; zunächst ist der manuelle Praxistest vorgesehen.
+Die Originaldatei wird wieder eingeblendet und die Middleware neu gestartet.
 
-### Nach TrueNAS-Updates
+## Neustarts und Updates
 
-Die Code-Grundlage ist **TrueNAS 25.10.7**. Nach Updates die betroffene Stelle mit
-TrueNAS und TrueNAS-Tricks vergleichen, `check` ausführen und das Verhalten erneut
-testen. Eine passende Code-Stelle allein beweist keine vollständige Kompatibilität.
-Es werden keine alten Systemkopien über einen Neustart hinweg wiederverwendet.
+- **NAS-Neustart:** Der Patch verschwindet. Zum erneuten Aktivieren `apply`
+  ausführen; eine Boot-Automatik ist derzeit nicht eingerichtet.
+- **TrueNAS-Update:** Kompatibilität erneut prüfen. Code-Grundlage ist **25.10.7**;
+  bei abweichendem SMART-Aufruf bricht der Helfer ab. Ein erfolgreiches `check`
+  ersetzt keinen Funktionstest mit der neuen Version.
 
-## Herkunft und Prüfstand
+## Hintergrund
+
+Das Skript kopiert die aktuelle TrueNAS-Datei in den RAM, ergänzt den Parameter
+und blendet die Kopie per Bind-Mount ein. SMART-Selbsttests, Prüfintervall,
+Temperaturabfragen und Verschlüsselungsaufgaben bleiben unverändert. Andere
+Aufweckursachen sind weiterhin möglich.
 
 Inspiriert von [TrueNAS-Tricks](https://github.com/itiligent/TrueNAS-Tricks), dessen
 [Standby-Patch](https://github.com/itiligent/TrueNAS-Tricks/blob/main/spindown-v25.patch)
-auch künftig als Kompatibilitätsreferenz dient. Dieser Helfer beschränkt sich auf
-die einzelne SMART-Anpassung. Bei wachsendem Umfang soll erneut geprüft werden,
-ob das fertige Projekt die sinnvollere Lösung ist.
-
-Der Patch wurde gegen den offiziellen Quellcode von TrueNAS 25.10.7 geprüft.
-Elf Regressionstests bestehen. Echte Bind-Mounts, Wiederholung und Rücknahme
-wurden zusätzlich in einem isolierten Linux-Container geprüft; der
-Middleware-Neustart war dabei simuliert. **Der Praxistest auf TrueNAS steht noch aus.**
-
-Tests lokal mit Python 3.11 oder neuer ausführen, ohne Root-Rechte:
-
-```bash
-python3 -m unittest discover -s tests -v
-```
+als Kompatibilitätsreferenz dient. Dieser Helfer ist ein **inoffizieller Patch**.
