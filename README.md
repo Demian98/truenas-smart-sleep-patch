@@ -28,21 +28,15 @@ sudo python3 /mnt/pool/scripts/truenas-smart-sleep-patch.py check
 
 | Befehl | Funktion |
 |---|---|
-| `check` | Erwartete Code-Stelle und Syntax prüfen, ohne den Patch anzuwenden. |
-| `apply` | RAM-Patch aktivieren und die Middleware neu starten. |
-| `status` | Anzeigen, ob die RAM-Kopie eingebunden ist. |
-| `remove` | Boot-Job abbrechen, Patch entfernen und die Middleware neu starten. |
-| `boot` | `apply` als separaten Job nach Post Init einplanen; für den Autostart. |
+| `check` | Erwartete Code-Stelle und Syntax prüfen, ohne den Patch anzuwenden. Vor `apply` ausführen; bei Fehlern zuerst die Ursache klären. Ersetzt keine Kompatibilitätsprüfung einer neuen TrueNAS-Version. |
+| `apply` | RAM-Patch aktivieren und **Middleware neu starten**. Ist die Anpassung bereits aktiv, erfolgt kein weiterer Neustart. |
+| `status` | Anzeigen, ob die RAM-Kopie eingebunden ist. Prüft nur den Mount, nicht den geladenen Middleware-Code oder die SMART-Funktion. |
+| `remove` | Wartenden oder laufenden Boot-Job abbrechen und den Patch entfernen. Bei aktivem RAM-Mount wird die Originaldatei wieder eingeblendet und die **Middleware neu gestartet**. |
+| `boot` | `apply` als separaten Job nach Post Init einplanen und sofort zurückkehren; für den Autostart. |
 
-Zuerst `check`, dann `apply` verwenden. Bei einer Fehlermeldung die Ursache prüfen.
-`check` ersetzt keine Kompatibilitätsprüfung einer neuen TrueNAS-Version;
-`status` prüft nur den Mount.
-
-> [!NOTE]
-> Beim Anwenden oder Entfernen des Patches wird die TrueNAS-Middleware neu
-> gestartet. Die Weboberfläche/API ist kurz unterbrochen; Docker-Apps und
-> entsperrte Datasets bleiben normalerweise verfügbar. Währenddessen keine
-> App-Updates oder Speicheränderungen durchführen.
+**Beim Middleware-Neustart** ist die Weboberfläche/API kurz unterbrochen.
+Docker-Apps und entsperrte Datasets bleiben normalerweise verfügbar. Währenddessen
+keine App-Updates oder Speicheränderungen durchführen.
 
 ## Bei jedem NAS-Start anwenden
 
