@@ -23,7 +23,7 @@ verfügbaren Ablageort** wählen.
 Beispielaufruf:
 
 ```bash
-sudo python3 /mnt/pool/scripts/truenas-smart-sleep-patch.py check
+sudo python3 /mnt/ssdpool/plain/scripts/truenas-smart-sleep-patch.py check
 ```
 
 | Befehl | Funktion |
@@ -49,10 +49,10 @@ Unter **System → Advanced Settings → Init/Shutdown Scripts** einen Eintrag a
 | Enabled | Aktiviert |
 | Timeout | `10` Sekunden (nur für den kurzen Starter) |
 
-**Command** – Dateipfad anpassen:
+**Command:**
 
 ```bash
-/usr/bin/python3 /mnt/pool/scripts/truenas-smart-sleep-patch.py boot
+/usr/bin/python3 /mnt/ssdpool/plain/scripts/truenas-smart-sleep-patch.py boot
 ```
 
 `boot` kehrt nach dem Einplanen sofort zurück. Ein separater systemd-Einmaljob

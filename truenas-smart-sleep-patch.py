@@ -4,8 +4,8 @@
 # und middlewared neu starten. Original, SMART-Takt und Selbsttests bleiben gleich.
 #
 # Manuell: sudo python3 truenas-smart-sleep-patch.py check|apply|status|remove
-# TrueNAS Post Init, Typ Command (SSD-Pfad anpassen):
-#   /usr/bin/python3 /mnt/ssd/scripts/truenas-smart-sleep-patch.py boot
+# TrueNAS Post Init, Typ Command:
+#   /usr/bin/python3 /mnt/ssdpool/plain/scripts/truenas-smart-sleep-patch.py boot
 # boot plant einen separaten Einmaljob nach Post Init ein und kehrt sofort zurueck.
 # Keine feste Wartezeit; ohne Boot-Eintrag verschwindet der Patch beim NAS-Neustart.
 # remove bricht auch einen noch wartenden Boot-Job ab. Job-Log:
