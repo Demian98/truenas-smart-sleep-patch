@@ -1,26 +1,19 @@
 #!/usr/bin/env python3
-# Verhindert SMART-bedingte HDD-Starts durch die regelmaessige TrueNAS-Abfrage:
-# smartctl erhaelt -n standby und ueberspringt damit schlafende Laufwerke.
-# Die aktuelle disk_class.py wird nach /run (RAM) kopiert, gezielt angepasst und
-# per Bind-Mount eingeblendet. Anschliessend wird nur middlewared neu gestartet.
-# Originaldatei, SMART-Takt, Temperaturabfragen und Verschluesselung bleiben gleich.
+# TrueNAS SMART Sleep Patch: -n standby ergaenzen, damit schlafende HDDs ruhen.
+# Aktuelle Systemdatei nach /run (RAM) kopieren, patchen, per Bind-Mount einblenden
+# und middlewared neu starten. Original, SMART-Takt und Selbsttests bleiben gleich.
 #
-# Inspiriert von TrueNAS-Tricks und dessen bewaehrter Standby-Anpassung:
-# https://github.com/itiligent/TrueNAS-Tricks
-# https://github.com/itiligent/TrueNAS-Tricks/blob/main/spindown-v25.patch
-# Dieses Projekt auch kuenftig als Referenz zur Code-Kompatibilitaet heranziehen,
-# insbesondere nach TrueNAS-Updates. Es ersetzt keinen Test auf dem eigenen NAS.
-# Quellcode-Grundlage: TrueNAS 25.10.7; noch kein Nachweis eines Live-Tests.
+# Manuell: sudo python3 truenas-smart-sleep-patch.py check|apply|status|remove
+# TrueNAS Post Init, Typ Command (SSD-Pfad anpassen):
+#   /usr/bin/python3 /mnt/ssd/scripts/truenas-smart-sleep-patch.py boot
+# boot plant einen separaten Einmaljob nach Post Init ein und kehrt sofort zurueck.
+# Keine feste Wartezeit; ohne Boot-Eintrag verschwindet der Patch beim NAS-Neustart.
+# remove bricht auch einen noch wartenden Boot-Job ab. Job-Log:
+#   journalctl -b -u truenas-smart-sleep-patch.service
 #
-# Bewusst kleiner Helfer fuer genau diese Anpassung. Bei Erweiterungen pruefen,
-# ob Aufwand und Komplexitaet noch passen oder TrueNAS-Tricks die bessere Wahl ist.
-# Zunaechst manuell auf dem fertig gestarteten TrueNAS-Host verwenden (SSH):
-#   sudo python3 truenas-smart-sleep-patch.py check   # Kompatibilitaet/Syntax pruefen
-#   sudo python3 truenas-smart-sleep-patch.py apply   # RAM-Kopie aktivieren + Neustart
-#   sudo python3 truenas-smart-sleep-patch.py status  # Mount pruefen
-#   sudo python3 truenas-smart-sleep-patch.py remove  # Mount entfernen + Neustart
-# Ohne Boot-Einbindung ist die Anpassung nach einem NAS-Neustart verschwunden.
-# Das Skript auf SSD ablegen. Keine HDD-Abfragen oder Downloads zur Laufzeit.
+# Inspiriert von https://github.com/itiligent/TrueNAS-Tricks
+# Kompatibilitaet weiter mit dessen spindown-v25.patch vergleichen (Basis: 25.10.7).
+# Bei Erweiterungen klein bleiben; sonst den Umstieg auf TrueNAS-Tricks pruefen.
 
 import argparse
 import ast
@@ -34,12 +27,14 @@ import sys
 TARGET = Path('/usr/lib/python3/dist-packages/middlewared/utils/disks_/disk_class.py')
 RUNTIME = Path('/run/truenas-smart-standby')
 COPY = RUNTIME / 'disk_class.py'
+BOOT_UNIT = 'truenas-smart-sleep-patch.service'
 ORIGINAL = 'cmd = ["smartctl", "-x", self.devpath]'
 PATCHED = 'cmd = ["smartctl", "-n", "standby", "-x", self.devpath]'
 
 
 def patch_source(source):
     """Change only the expected assignment in DiskEntry.smartctl_info; never execute it."""
+    # Nach Updates lieber abbrechen, als eine aehnliche, aber falsche Stelle zu patchen.
     tree = ast.parse(source, filename=str(TARGET))
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'DiskEntry']
     functions = [n for c in classes for n in c.body
@@ -77,9 +72,32 @@ def own_mount():
         return False
     if result.returncode:
         raise RuntimeError(f'Mount-Pruefung fehlgeschlagen: {result.stderr.strip()}')
+    # Gleicher Inhalt reicht nicht: Der Mount muss genau unsere RAM-Datei verwenden.
     if not COPY.is_file() or not os.path.samefile(TARGET, COPY):
         raise RuntimeError(f'Fremder Mount auf {TARGET}; wird nicht veraendert.')
     return True
+
+
+def boot():
+    # Post Init wird von middlewared verwaltet. Erst danach in einer eigenen Unit
+    # arbeiten, damit unser Neustart weder den Init-Auftrag noch den Helfer beendet.
+    # After ordnet auch bereits eingeplante Docker-Starts ein, startet Docker aber nicht.
+    command('systemd-run', '--no-block', '--collect', f'--unit={BOOT_UNIT}',
+            '--property=Type=oneshot', '--property=After=ix-postinit.service docker.service',
+            sys.executable, '-u', str(Path(__file__).resolve()), 'apply')
+    print(f'Boot-Job eingeplant; Ausfuehrung nach Post Init. Log: journalctl -b -u {BOOT_UNIT}')
+
+
+def cancel_boot():
+    # Ohne Abbruch koennte ein wartender Boot-Job einen manuellen remove spaeter aufheben.
+    query = ('systemctl', 'list-units', '--all', '--plain', '--no-legend', '--no-pager', BOOT_UNIT)
+    if command(*query):
+        try:
+            command('systemctl', 'stop', BOOT_UNIT)
+        except RuntimeError:
+            # Ein erfolgreicher Einmaljob kann zwischen Abfrage und stop verschwinden.
+            if command(*query):
+                raise
 
 
 def restart_middleware():
@@ -103,6 +121,7 @@ def apply():
             raise RuntimeError('Bind-Mount wurde nicht aktiv.')
         restart_middleware()
     except (OSError, RuntimeError) as error:
+        # Bei einem fehlgeschlagenen Neustart wieder die Originaldatei einblenden.
         try:
             if own_mount():
                 command('umount', str(TARGET))
@@ -129,14 +148,20 @@ def remove():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='SMART-Standby-Patch fuer TrueNAS (manueller Host-Helfer).')
-    parser.add_argument('action', choices=('check', 'apply', 'status', 'remove'))
+    parser = argparse.ArgumentParser(description='SMART-Standby-Patch fuer TrueNAS (Host-Helfer).')
+    parser.add_argument('action', choices=('check', 'apply', 'status', 'remove', 'boot'))
     args = parser.parse_args()
     try:
         if sys.platform != 'linux' or os.geteuid() != 0:
             raise RuntimeError('Auf dem TrueNAS-Host als root bzw. mit sudo ausfuehren.')
+        if args.action == 'boot':
+            boot()  # Vor der Dateisperre einplanen: Der getrennte Job braucht sie selbst.
+            return 0
+        if args.action == 'remove':
+            cancel_boot()  # Erst den Job beenden, dann seine Dateisperre uebernehmen.
         import fcntl
 
+        # Nur private RAM-Dateien verwenden; parallele Aenderungen ausschliessen.
         RUNTIME.mkdir(mode=0o700, exist_ok=True)
         info = RUNTIME.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:

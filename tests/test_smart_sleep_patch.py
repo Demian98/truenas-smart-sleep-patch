@@ -1,5 +1,8 @@
 """The host helper must reject changed code and leave unrelated mounts alone."""
+import contextlib
 import importlib.util
+import io
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -149,6 +152,65 @@ class SmartStandbyMountTests(unittest.TestCase):
                 patch.object(helper, 'command', side_effect=[None, RuntimeError('restart failed')]):
             with self.assertRaisesRegex(RuntimeError, 'Originaldatei wieder sichtbar'):
                 helper.remove()
+
+
+
+class SmartStandbyBootTests(unittest.TestCase):
+    def test_boot_queues_independent_apply_without_waiting_or_a_timer(self):
+        with patch.object(helper, 'command') as cmd, patch.object(helper, 'apply') as apply:
+            helper.boot()
+        args = cmd.call_args.args
+        self.assertEqual(cmd.call_count, 1)
+        self.assertEqual(args[0], 'systemd-run')
+        self.assertIn('--no-block', args)
+        self.assertIn('--property=Type=oneshot', args)
+        self.assertIn('--property=After=ix-postinit.service docker.service', args)
+        self.assertEqual(args[-4:], (sys.executable, '-u', str(Path(helper.__file__).resolve()), 'apply'))
+        self.assertFalse(any(a.startswith(('--on-', '--wait', '--scope', '--pipe')) for a in args))
+        self.assertFalse(any('Requires=' in a or 'Wants=' in a for a in args))
+        apply.assert_not_called()
+
+    def test_boot_entry_returns_before_creating_ram_files_or_taking_a_lock(self):
+        with patch.object(sys, 'argv', ['helper.py', 'boot']), \
+                patch.object(sys, 'platform', 'linux'), \
+                patch.object(helper.os, 'geteuid', return_value=0, create=True), \
+                patch.object(helper, 'boot') as boot, \
+                patch.object(Path, 'mkdir', side_effect=AssertionError('boot must only schedule')):
+            self.assertEqual(helper.main(), 0)
+        boot.assert_called_once_with()
+
+    def test_cancel_queued_or_running_boot_job_before_removing_the_mount(self):
+        with patch.object(helper, 'command', side_effect=['loaded unit', '']) as cmd:
+            helper.cancel_boot()
+        self.assertEqual(cmd.call_args_list[-1], call('systemctl', 'stop', helper.BOOT_UNIT))
+        with patch.object(helper, 'command', return_value='') as cmd:
+            helper.cancel_boot()
+        self.assertEqual(cmd.call_count, 1)  # No error when the transient unit has gone away.
+
+    def test_cancel_handles_a_job_disappearing_between_query_and_stop(self):
+        with patch.object(helper, 'command', side_effect=['loaded', RuntimeError('gone'), '']):
+            helper.cancel_boot()
+        with patch.object(helper, 'command', side_effect=['loaded', RuntimeError('stop failed'), 'loaded']):
+            with self.assertRaisesRegex(RuntimeError, 'stop failed'):
+                helper.cancel_boot()
+
+    def test_remove_stops_if_the_boot_job_could_not_be_cancelled(self):
+        with patch.object(sys, 'argv', ['helper.py', 'remove']), \
+                patch.object(sys, 'platform', 'linux'), \
+                patch.object(helper.os, 'geteuid', return_value=0, create=True), \
+                patch.object(helper, 'cancel_boot', side_effect=RuntimeError('stop failed')), \
+                patch.object(helper, 'remove') as remove, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(helper.main(), 1)
+        remove.assert_not_called()
+
+    def test_schedule_failure_is_reported_without_applying_the_patch(self):
+        with patch.object(sys, 'argv', ['helper.py', 'boot']), \
+                patch.object(sys, 'platform', 'linux'), \
+                patch.object(helper.os, 'geteuid', return_value=0, create=True), \
+                patch.object(helper, 'command', side_effect=OSError('systemd-run unavailable')), \
+                patch.object(helper, 'apply') as apply, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(helper.main(), 1)
+        apply.assert_not_called()
 
 
 if __name__ == '__main__':

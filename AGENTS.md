@@ -27,9 +27,15 @@ Bei wachsendem Umfang zuerst prüfen, ob
   Aufrufe müssen sicher bleiben; Fehler und fehlgeschlagene Rücknahmen melden.
 - Keine leeren SMART-Erfolgsmeldungen erfinden oder SMART-Fehler pauschal
   unterdrücken. JSON- und Rückgabebehandlung des TrueNAS-Aufrufs berücksichtigen.
-- Derzeit nur manuell auf einem fertig gestarteten Host aufrufen. Eine spätere
-  Boot-Einbindung braucht eine bewusste Entscheidung über Startreihenfolge und
-  Dienstneustart. Kein automatisches Deployment oder Autostart beiläufig ergänzen.
+- Manuelle Befehle erhalten. `boot` ist der explizite Post-Init-Starter: per
+  `systemd-run --no-block` eine separate One-Shot-Unit für `apply` einplanen und
+  sofort zurückkehren. Keine feste Verzögerung und keinen dauerhaften Prozess
+  ergänzen. Die Unit ordnet sich hinter `ix-postinit.service` sowie bereits
+  eingeplante `docker.service`-Startjobs ein; Docker nicht selbst starten.
+- Den Middleware-Neustart nicht direkt aus dem Init-Auftrag ausführen. `boot`
+  darf keine Dateisperre halten, die der getrennte Job selbst benötigt. `remove`
+  beendet einen ausstehenden Boot-Job vor dem Übernehmen der RAM-Dateisperre,
+  damit dieser die Rücknahme nicht später wieder aufhebt.
 
 ## Kompatibilität und Prüfung
 
@@ -48,7 +54,8 @@ python3 -m unittest discover -s tests -v
 Die Tests benötigen Python 3.11+ und nur die Standardbibliothek; unter Windows
 kann `python` statt `python3` verwendet werden. Lokale Tests mit isolierten
 Testdaten können selbstständig laufen. Sie müssen insbesondere unerwarteten Code,
-Argumente, Wiederholung, fremde Mounts und Fehler bei der Rücknahme abdecken.
+Argumente, Wiederholung, fremde Mounts, Fehler bei der Rücknahme und die
+asynchrone Boot-Einplanung samt Abbruch durch `remove` abdecken.
 
 Der Patch wurde gegen den offiziellen Quellcode von `TS-25.10.7` geprüft. Ein
 isolierter Linux-Container bestätigte echte tmpfs-/Bind-Mounts, unverändertes
@@ -56,6 +63,11 @@ Original, Wiederholung, Rücknahme und Rollback bei simuliertem Neustartfehler;
 `systemctl` war ein Test-Dummy. Daraus keinen erfolgreichen Middleware-Neustart,
 korrekte SMART-Alerts oder vermiedene HDD-Starts auf TrueNAS ableiten.
 `status` prüft nur den Mount, nicht den geladenen Middleware-Code.
+Die Post-Init-Reihenfolge stammt aus den Service-Units von `TS-25.10.7`;
+`After=` ordnet vorhandene Startjobs, zieht aber keine Dienste herein. Dies ist
+keine Garantie, dass jeder anwendungsinterne Startauftrag bereits abgeschlossen
+ist. Die Boot-Einbindung muss mit einem tatsächlichen TrueNAS-Neustart geprüft
+werden; lokale Tests nicht als diesen Nachweis ausgeben.
 
 ## Zusammenarbeit und Dokumentation
 

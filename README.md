@@ -57,10 +57,39 @@ sudo python3 truenas-smart-sleep-patch.py remove
 
 Die Originaldatei wird wieder eingeblendet und die Middleware neu gestartet.
 
+## Bei jedem NAS-Start anwenden
+
+Unter **System → Advanced Settings → Init/Shutdown Scripts** einen Eintrag anlegen:
+
+| Einstellung | Wert |
+|---|---|
+| Type | `Command` |
+| When | `Post Init` |
+| Enabled | Aktiviert |
+| Timeout | `10` Sekunden (nur für den kurzen Starter) |
+
+**Command** – SSD-Pfad anpassen:
+
+```bash
+/usr/bin/python3 /mnt/ssd/scripts/truenas-smart-sleep-patch.py boot
+```
+
+`boot` kehrt nach dem Einplanen sofort zurück. Ein separater systemd-Einmaljob
+führt `apply` nach Abschluss der Post-Init-Phase aus, ohne feste Wartezeit.
+Bereits eingeplante Docker-Startjobs werden ebenfalls berücksichtigt; Docker
+wird dafür nicht gestartet. Das Ergebnis steht im Journal:
+
+```bash
+journalctl -b -u truenas-smart-sleep-patch.service --no-pager
+```
+
+Zum Abschalten den Eintrag deaktivieren und `remove` ausführen. `remove` bricht
+auch einen noch wartenden oder laufenden Boot-Job ab.
+
 ## Neustarts und Updates
 
-- **NAS-Neustart:** Der Patch verschwindet. Zum erneuten Aktivieren `apply`
-  ausführen; eine Boot-Automatik ist derzeit nicht eingerichtet.
+- **NAS-Neustart:** Mit aktiviertem Post-Init-Eintrag wird der Patch frisch
+  angewendet. Ohne diesen Eintrag verschwindet er beim Neustart.
 - **TrueNAS-Update:** Kompatibilität erneut prüfen. Code-Grundlage ist **25.10.7**;
   bei abweichendem SMART-Aufruf bricht der Helfer ab. Ein erfolgreiches `check`
   ersetzt keinen Funktionstest mit der neuen Version.
