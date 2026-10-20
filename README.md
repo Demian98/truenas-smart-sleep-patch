@@ -15,47 +15,34 @@ schlafende übersprungen.
 
 ## Auf dem NAS verwenden
 
-### 1. Datei bereitstellen
+[truenas-smart-sleep-patch.py](truenas-smart-sleep-patch.py) auf dem NAS ablegen.
+Nur diese Datei wird benötigt; Python 3 und die verwendeten Systemwerkzeuge sind
+auf TrueNAS vorhanden. Für den Autostart einen **unverschlüsselten, bei Post Init
+verfügbaren Ablageort** wählen.
 
-Lade [truenas-smart-sleep-patch.py](truenas-smart-sleep-patch.py) herunter und lege
-sie auf einer **SSD im NAS** ab. Nur diese Datei wird benötigt; Python 3 und die
-verwendeten Systemwerkzeuge sind auf TrueNAS vorhanden.
-
-Verbinde dich per **SSH** mit dem fertig gestarteten NAS und wechsle in den
-Ablageordner. Beispiel – den Pfad an deinen SSD-Pool anpassen:
+Beispielaufruf:
 
 ```bash
-cd /mnt/ssd/scripts
+sudo python3 /mnt/pool/scripts/truenas-smart-sleep-patch.py check
 ```
 
-### 2. Prüfen und aktivieren
+| Befehl | Funktion |
+|---|---|
+| `check` | Erwartete Code-Stelle und Syntax prüfen, ohne den Patch anzuwenden. |
+| `apply` | RAM-Patch aktivieren und die Middleware neu starten. |
+| `status` | Anzeigen, ob die RAM-Kopie eingebunden ist. |
+| `remove` | Boot-Job abbrechen, Patch entfernen und die Middleware neu starten. |
+| `boot` | `apply` als separaten Job nach Post Init einplanen; für den Autostart. |
 
-```bash
-sudo python3 truenas-smart-sleep-patch.py check
-```
-
-Wenn die Prüfung erfolgreich ist, den Patch aktivieren und den Mount prüfen:
-
-```bash
-sudo python3 truenas-smart-sleep-patch.py apply
-sudo python3 truenas-smart-sleep-patch.py status
-```
-
-`check` prüft die erwartete Code-Stelle und Syntax. `status` bestätigt den Mount.
-Bei einer Fehlermeldung abbrechen und deren Ursache prüfen.
+Zuerst `check`, dann `apply` verwenden. Bei einer Fehlermeldung die Ursache prüfen.
+`check` ersetzt keine Kompatibilitätsprüfung einer neuen TrueNAS-Version;
+`status` prüft nur den Mount.
 
 > [!NOTE]
-> `apply` und `remove` starten die TrueNAS-Middleware neu. Die Weboberfläche/API
-> ist kurz unterbrochen; Docker-Apps und entsperrte Datasets bleiben normalerweise
-> verfügbar. Währenddessen keine App-Updates oder Speicheränderungen durchführen.
-
-### 3. Bei Bedarf entfernen
-
-```bash
-sudo python3 truenas-smart-sleep-patch.py remove
-```
-
-Die Originaldatei wird wieder eingeblendet und die Middleware neu gestartet.
+> Beim Anwenden oder Entfernen des Patches wird die TrueNAS-Middleware neu
+> gestartet. Die Weboberfläche/API ist kurz unterbrochen; Docker-Apps und
+> entsperrte Datasets bleiben normalerweise verfügbar. Währenddessen keine
+> App-Updates oder Speicheränderungen durchführen.
 
 ## Bei jedem NAS-Start anwenden
 
@@ -68,10 +55,10 @@ Unter **System → Advanced Settings → Init/Shutdown Scripts** einen Eintrag a
 | Enabled | Aktiviert |
 | Timeout | `10` Sekunden (nur für den kurzen Starter) |
 
-**Command** – SSD-Pfad anpassen:
+**Command** – Dateipfad anpassen:
 
 ```bash
-/usr/bin/python3 /mnt/ssd/scripts/truenas-smart-sleep-patch.py boot
+/usr/bin/python3 /mnt/pool/scripts/truenas-smart-sleep-patch.py boot
 ```
 
 `boot` kehrt nach dem Einplanen sofort zurück. Ein separater systemd-Einmaljob
@@ -86,13 +73,13 @@ journalctl -b -u truenas-smart-sleep-patch.service --no-pager
 Zum Abschalten den Eintrag deaktivieren und `remove` ausführen. `remove` bricht
 auch einen noch wartenden oder laufenden Boot-Job ab.
 
-## Neustarts und Updates
+## TrueNAS-Updates
 
-- **NAS-Neustart:** Mit aktiviertem Post-Init-Eintrag wird der Patch frisch
-  angewendet. Ohne diesen Eintrag verschwindet er beim Neustart.
-- **TrueNAS-Update:** Kompatibilität erneut prüfen. Code-Grundlage ist **25.10.7**;
-  bei abweichendem SMART-Aufruf bricht der Helfer ab. Ein erfolgreiches `check`
-  ersetzt keinen Funktionstest mit der neuen Version.
+Vor einem TrueNAS-Update die Kompatibilität mit der Zielversion prüfen lassen;
+Code-Grundlage ist **25.10.7**. Dabei auch den aktuellen Stand von
+[TrueNAS-Tricks](https://github.com/itiligent/TrueNAS-Tricks) abgleichen.
+Den Ablauf für diese Prüfung beschreibt die
+[AGENTS.md](AGENTS.md#prüfung-einer-neuen-truenas-version).
 
 ## Hintergrund
 
