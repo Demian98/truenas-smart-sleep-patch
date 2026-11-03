@@ -31,8 +31,8 @@ sudo python3 /mnt/ssdpool/plain/scripts/truenas-smart-sleep-patch.py check
 | `check` | Erwartete Code-Stelle und Syntax prüfen, ohne den Patch anzuwenden. Vor `apply` ausführen; bei Fehlern zuerst die Ursache klären. Ersetzt keine Kompatibilitätsprüfung einer neuen TrueNAS-Version. |
 | `apply` | RAM-Patch aktivieren und **Middleware neu starten**. Ist die Anpassung bereits aktiv, erfolgt kein weiterer Neustart. |
 | `status` | Anzeigen, ob die RAM-Kopie eingebunden ist. Prüft nur den Mount, nicht den geladenen Middleware-Code oder die SMART-Funktion. |
-| `remove` | Wartenden oder laufenden Boot-Job abbrechen und den Patch entfernen. Bei aktivem RAM-Mount wird die Originaldatei wieder eingeblendet und die **Middleware neu gestartet**. |
-| `boot` | `apply` als separaten Job nach Post Init einplanen und sofort zurückkehren; für den Autostart. |
+| `remove` | Boot-Timer und wartenden oder laufenden Boot-Job abbrechen und den Patch entfernen. Bei aktivem RAM-Mount wird die Originaldatei wieder eingeblendet und die **Middleware neu gestartet**. |
+| `boot` | `apply` per systemd-Timer nach der eingestellten Wartezeit (Standard: **10 Minuten**) einplanen und sofort zurückkehren; für den Autostart. |
 
 **Beim Middleware-Neustart** ist die Weboberfläche/API kurz unterbrochen.
 Docker-Apps und entsperrte Datasets bleiben normalerweise verfügbar. Währenddessen
@@ -55,17 +55,20 @@ Unter **System → Advanced Settings → Init/Shutdown Scripts** einen Eintrag a
 /usr/bin/python3 /mnt/ssdpool/plain/scripts/truenas-smart-sleep-patch.py boot
 ```
 
-`boot` kehrt nach dem Einplanen sofort zurück. Ein separater systemd-Einmaljob
-führt `apply` nach Abschluss der Post-Init-Phase aus, ohne feste Wartezeit.
-Bereits eingeplante Docker-Startjobs werden ebenfalls berücksichtigt; Docker
-wird dafür nicht gestartet. Das Ergebnis steht im Journal:
+`boot` kehrt sofort zurück und blockiert den NAS-Start nicht. Ein systemd-Timer
+startet `apply` standardmäßig **10 Minuten nach dem Aufruf**, frühestens nach Abschluss von
+Post Init und bereits eingeplanten Docker-Startjobs. Dann wird die Middleware
+neu gestartet; die Weboberfläche/API ist kurz unterbrochen. Die Wartezeit gibt
+dem Apps-Start Reserve, ist aber keine Prüfung, ob alle Startaufgaben fertig sind.
+Die Wartezeit lässt sich oben im Skript mit `BOOT_DELAY_MINUTES = 10` ändern.
+Manuelles `apply` wird weiterhin sofort ausgeführt. Das Ergebnis steht im Journal:
 
 ```bash
 journalctl -b -u truenas-smart-sleep-patch.service --no-pager
 ```
 
-Zum Abschalten den Eintrag deaktivieren und `remove` ausführen. `remove` bricht
-auch einen noch wartenden oder laufenden Boot-Job ab.
+Zum Abschalten den Eintrag deaktivieren und `remove` ausführen. `remove` stoppt
+auch den Timer und einen noch wartenden oder laufenden Boot-Job.
 
 ## TrueNAS-Updates
 

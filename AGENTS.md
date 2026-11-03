@@ -31,14 +31,17 @@ Bei wachsendem Umfang zuerst prüfen, ob
 - Keine leeren SMART-Erfolgsmeldungen erfinden oder SMART-Fehler pauschal
   unterdrücken. JSON- und Rückgabebehandlung des TrueNAS-Aufrufs berücksichtigen.
 - Manuelle Befehle erhalten. `boot` ist der explizite Post-Init-Starter: per
-  `systemd-run --no-block` eine separate One-Shot-Unit für `apply` einplanen und
-  sofort zurückkehren. Keine feste Verzögerung und keinen dauerhaften Prozess
-  ergänzen. Die Unit ordnet sich hinter `ix-postinit.service` sowie bereits
-  eingeplante `docker.service`-Startjobs ein; Docker nicht selbst starten.
+  `systemd-run --no-block --on-active=…` einen einmaligen Timer für `apply`
+  einplanen und sofort zurückkehren. `BOOT_DELAY_MINUTES` oben im Skript legt die
+  Wartezeit in Minuten fest (Standard: 10); Timer und Ausgabe verwenden diesen Wert. Kein wartender Python-Prozess und kein
+  dauerhafter Dienst. Die Service-Unit ordnet sich zusätzlich hinter
+  `ix-postinit.service` sowie bereits eingeplante `docker.service`-Startjobs ein;
+  Docker nicht selbst starten. Die Wartezeit zählt ab der Timer-Aktivierung,
+  nicht ab Einschalten des NAS. Manuelles `apply` bleibt unverzögert.
 - Den Middleware-Neustart nicht direkt aus dem Init-Auftrag ausführen. `boot`
   darf keine Dateisperre halten, die der getrennte Job selbst benötigt. `remove`
-  beendet einen ausstehenden Boot-Job vor dem Übernehmen der RAM-Dateisperre,
-  damit dieser die Rücknahme nicht später wieder aufhebt.
+  stoppt zuerst den Timer und dann einen ausstehenden Boot-Service vor dem
+  Übernehmen der RAM-Dateisperre, damit dieser die Rücknahme nicht später aufhebt.
 
 ## Prüfung einer neuen TrueNAS-Version
 
@@ -75,10 +78,10 @@ Eine unveränderte Aufrufstelle allein beweist keine unveränderte Semantik.
    RAM-/Bind-Mount-Verfahren, Dateirechte und verwendete Systemwerkzeuge prüfen.
    Die ausgelieferten Units `ix-postinit.service`, `middlewared.service` und
    `docker.service` sowie `init_shutdown_script.py` und die Docker-Startlogik
-   vergleichen. Der getrennte Job muss weiterhin ohne feste Wartezeit nach dem
-   Init-Auftrag laufen, ohne diesen durch seinen Middleware-Neustart abzubrechen
-   oder eine Sperre zu blockieren. `After=` wartet nur auf vorhandene Startjobs; daraus
-   keine Garantie für alle asynchronen Initialisierungen ableiten.
+   vergleichen. Der getrennte Job muss die konfigurierte Verzögerung einhalten
+   und nach dem Init-Auftrag laufen, ohne diesen durch seinen Middleware-Neustart
+   abzubrechen oder eine Sperre zu blockieren. `After=` wartet nur auf vorhandene
+   Startjobs; daraus keine Garantie für alle asynchronen Initialisierungen ableiten.
 5. **Kleinste sinnvolle Lösung bewerten.** Prüfen, ob TrueNAS inzwischen eine
    unterstützte Einstellung bietet, die unseren Patch überflüssig macht. Sonst
    nur die nötige Anpassung vornehmen. Wird die Unterstützung deutlich größer
@@ -113,7 +116,8 @@ Die Tests benötigen Python 3.11+ und nur die Standardbibliothek; unter Windows
 kann `python` statt `python3` verwendet werden. Lokale Tests mit isolierten
 Testdaten können selbstständig laufen. Sie müssen insbesondere unerwarteten Code,
 Argumente, Wiederholung, fremde Mounts, Fehler bei der Rücknahme und die
-asynchrone Boot-Einplanung samt Abbruch durch `remove` abdecken.
+asynchrone Timer-Einplanung mit konfigurierbarer Verzögerung sowie den Abbruch von
+Timer und Service durch `remove` abdecken.
 
 Der Patch wurde gegen den offiziellen Quellcode von `TS-25.10.7` geprüft. Ein
 isolierter Linux-Container bestätigte echte tmpfs-/Bind-Mounts, unverändertes
@@ -124,8 +128,12 @@ korrekte SMART-Alerts oder vermiedene HDD-Starts auf TrueNAS ableiten.
 Die Post-Init-Reihenfolge stammt aus den Service-Units von `TS-25.10.7`;
 `After=` ordnet vorhandene Startjobs, zieht aber keine Dienste herein. Dies ist
 keine Garantie, dass jeder anwendungsinterne Startauftrag bereits abgeschlossen
-ist. Die Boot-Einbindung muss mit einem tatsächlichen TrueNAS-Neustart geprüft
-werden; lokale Tests nicht als diesen Nachweis ausgeben.
+ist. Ein unmittelbarer Middleware-Neustart nach Post Init hat laut Nutzer den
+Apps-Start verhindert; daher die bewusst feste Reserve von zehn Minuten, ähnlich
+dem optionalen verzögerten Neustart von TrueNAS-Tricks. Auch diese Wartezeit ist
+keine Garantie bei ungewöhnlich langer Initialisierung. Die Timer-Einbindung muss
+mit einem tatsächlichen TrueNAS-Neustart geprüft werden; lokale Tests nicht als
+diesen Nachweis ausgeben.
 
 ## Zusammenarbeit und Dokumentation
 

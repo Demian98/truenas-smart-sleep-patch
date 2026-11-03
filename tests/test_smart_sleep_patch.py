@@ -156,19 +156,29 @@ class SmartStandbyMountTests(unittest.TestCase):
 
 
 class SmartStandbyBootTests(unittest.TestCase):
-    def test_boot_queues_independent_apply_without_waiting_or_a_timer(self):
+    def test_boot_queues_apply_after_ten_minutes_without_blocking(self):
         with patch.object(helper, 'command') as cmd, patch.object(helper, 'apply') as apply:
             helper.boot()
         args = cmd.call_args.args
         self.assertEqual(cmd.call_count, 1)
         self.assertEqual(args[0], 'systemd-run')
         self.assertIn('--no-block', args)
+        self.assertIn('--on-active=10min', args)
+        self.assertIn('--timer-property=AccuracySec=1s', args)
         self.assertIn('--property=Type=oneshot', args)
         self.assertIn('--property=After=ix-postinit.service docker.service', args)
         self.assertEqual(args[-4:], (sys.executable, '-u', str(Path(helper.__file__).resolve()), 'apply'))
-        self.assertFalse(any(a.startswith(('--on-', '--wait', '--scope', '--pipe')) for a in args))
+        self.assertFalse(any(a.startswith(('--on-boot', '--on-calendar', '--wait', '--scope', '--pipe')) for a in args))
         self.assertFalse(any('Requires=' in a or 'Wants=' in a for a in args))
         apply.assert_not_called()
+
+    def test_configured_boot_delay_is_used_by_timer_and_message(self):
+        output = io.StringIO()
+        with patch.object(helper, 'BOOT_DELAY_MINUTES', 15), \
+                patch.object(helper, 'command') as cmd, contextlib.redirect_stdout(output):
+            helper.boot()
+        self.assertIn('--on-active=15min', cmd.call_args.args)
+        self.assertIn('apply in 15 Minuten', output.getvalue())
 
     def test_boot_entry_returns_before_creating_ram_files_or_taking_a_lock(self):
         with patch.object(sys, 'argv', ['helper.py', 'boot']), \
@@ -179,18 +189,31 @@ class SmartStandbyBootTests(unittest.TestCase):
             self.assertEqual(helper.main(), 0)
         boot.assert_called_once_with()
 
-    def test_cancel_queued_or_running_boot_job_before_removing_the_mount(self):
-        with patch.object(helper, 'command', side_effect=['loaded unit', '']) as cmd:
+    def test_cancel_stops_timer_before_a_queued_or_running_service(self):
+        with patch.object(helper, 'command', side_effect=['timer', '', 'service', '']) as cmd:
             helper.cancel_boot()
-        self.assertEqual(cmd.call_args_list[-1], call('systemctl', 'stop', helper.BOOT_UNIT))
+        stops = [c for c in cmd.call_args_list if c.args[:2] == ('systemctl', 'stop')]
+        self.assertEqual(stops, [call('systemctl', 'stop', helper.BOOT_TIMER),
+                                 call('systemctl', 'stop', helper.BOOT_UNIT)])
         with patch.object(helper, 'command', return_value='') as cmd:
             helper.cancel_boot()
-        self.assertEqual(cmd.call_count, 1)  # No error when the transient unit has gone away.
+        self.assertEqual(cmd.call_count, 2)  # Both units may already be gone.
 
-    def test_cancel_handles_a_job_disappearing_between_query_and_stop(self):
-        with patch.object(helper, 'command', side_effect=['loaded', RuntimeError('gone'), '']):
+    def test_cancel_stops_timer_even_if_service_has_not_started(self):
+        with patch.object(helper, 'command', side_effect=['timer', '', '']) as cmd:
             helper.cancel_boot()
-        with patch.object(helper, 'command', side_effect=['loaded', RuntimeError('stop failed'), 'loaded']):
+        self.assertEqual(cmd.call_args_list[1], call('systemctl', 'stop', helper.BOOT_TIMER))
+        self.assertEqual(cmd.call_count, 3)
+
+    def test_cancel_stops_service_even_if_timer_is_already_gone(self):
+        with patch.object(helper, 'command', side_effect=['', 'service', '']) as cmd:
+            helper.cancel_boot()
+        self.assertEqual(cmd.call_args_list[-1], call('systemctl', 'stop', helper.BOOT_UNIT))
+
+    def test_cancel_handles_a_unit_disappearing_between_query_and_stop(self):
+        with patch.object(helper, 'command', side_effect=['timer', RuntimeError('gone'), '', '']):
+            helper.cancel_boot()
+        with patch.object(helper, 'command', side_effect=['timer', RuntimeError('stop failed'), 'timer']):
             with self.assertRaisesRegex(RuntimeError, 'stop failed'):
                 helper.cancel_boot()
 

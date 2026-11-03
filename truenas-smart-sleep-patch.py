@@ -6,8 +6,9 @@
 # Manuell: sudo python3 truenas-smart-sleep-patch.py check|apply|status|remove
 # TrueNAS Post Init, Typ Command:
 #   /usr/bin/python3 /mnt/ssdpool/plain/scripts/truenas-smart-sleep-patch.py boot
-# boot plant einen separaten Einmaljob nach Post Init ein und kehrt sofort zurueck.
-# Keine feste Wartezeit; ohne Boot-Eintrag verschwindet der Patch beim NAS-Neustart.
+# boot plant apply per systemd-Timer ein und kehrt sofort zurueck.
+# Wartezeit unten mit BOOT_DELAY_MINUTES einstellen (Standard: 10 Minuten).
+# Ohne Boot-Eintrag verschwindet der Patch beim NAS-Neustart.
 # remove bricht auch einen noch wartenden Boot-Job ab. Job-Log:
 #   journalctl -b -u truenas-smart-sleep-patch.service
 #
@@ -24,10 +25,14 @@ import subprocess
 import sys
 
 
+# Wartezeit ab boot-Aufruf: Reserve fuer den TrueNAS-Apps-Start.
+BOOT_DELAY_MINUTES = 10
+
 TARGET = Path('/usr/lib/python3/dist-packages/middlewared/utils/disks_/disk_class.py')
 RUNTIME = Path('/run/truenas-smart-standby')
 COPY = RUNTIME / 'disk_class.py'
 BOOT_UNIT = 'truenas-smart-sleep-patch.service'
+BOOT_TIMER = 'truenas-smart-sleep-patch.timer'
 ORIGINAL = 'cmd = ["smartctl", "-x", self.devpath]'
 PATCHED = 'cmd = ["smartctl", "-n", "standby", "-x", self.devpath]'
 
@@ -79,25 +84,28 @@ def own_mount():
 
 
 def boot():
-    # Post Init wird von middlewared verwaltet. Erst danach in einer eigenen Unit
-    # arbeiten, damit unser Neustart weder den Init-Auftrag noch den Helfer beendet.
-    # After ordnet auch bereits eingeplante Docker-Starts ein, startet Docker aber nicht.
+    # Post Init kann noch mit dem asynchronen Apps-Start ueberlappen. Reserve geben,
+    # ohne den Init-Auftrag oder einen Python-Prozess warten zu lassen.
     command('systemd-run', '--no-block', '--collect', f'--unit={BOOT_UNIT}',
+            f'--on-active={BOOT_DELAY_MINUTES}min', '--timer-property=AccuracySec=1s',
             '--property=Type=oneshot', '--property=After=ix-postinit.service docker.service',
             sys.executable, '-u', str(Path(__file__).resolve()), 'apply')
-    print(f'Boot-Job eingeplant; Ausfuehrung nach Post Init. Log: journalctl -b -u {BOOT_UNIT}')
+    print(f'Boot-Timer eingeplant; apply in {BOOT_DELAY_MINUTES} Minuten, fruehestens nach Post Init. '
+          f'Log: journalctl -b -u {BOOT_UNIT}')
 
 
 def cancel_boot():
-    # Ohne Abbruch koennte ein wartender Boot-Job einen manuellen remove spaeter aufheben.
-    query = ('systemctl', 'list-units', '--all', '--plain', '--no-legend', '--no-pager', BOOT_UNIT)
-    if command(*query):
-        try:
-            command('systemctl', 'stop', BOOT_UNIT)
-        except RuntimeError:
-            # Ein erfolgreicher Einmaljob kann zwischen Abfrage und stop verschwinden.
-            if command(*query):
-                raise
+    # Erst den Timer stoppen, damit er beim Abbruch keinen neuen apply-Job startet.
+    # Danach auch einen bereits gestarteten oder eingeplanten Service beenden.
+    for unit in (BOOT_TIMER, BOOT_UNIT):
+        query = ('systemctl', 'list-units', '--all', '--plain', '--no-legend', '--no-pager', unit)
+        if command(*query):
+            try:
+                command('systemctl', 'stop', unit)
+            except RuntimeError:
+                # Eine transiente Unit kann zwischen Abfrage und stop verschwinden.
+                if command(*query):
+                    raise
 
 
 def restart_middleware():
